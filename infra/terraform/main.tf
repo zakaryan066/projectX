@@ -1,5 +1,6 @@
 module "vpc_networking" {
   source              = "./modules/vpc"
+  aws_region          = var.aws_region
   environment_name    = var.environment_name
   vpc_cidr            = var.vpc_cidr
   public_subnet_cids  = var.public_subnet_cids
