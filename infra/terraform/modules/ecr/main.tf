@@ -1,24 +1,7 @@
-# ECR Repositories Module - Creates containers registries for eu-central-1
+# ECR Repositories Module - Creates container registries for eu-central-1
 variable "environment_name" {
   description = "Environment identifier"
   type        = string
-}
-
-variable "aws_account_id" {
-  description = "AWS account ID for full ECR path (public.ecr.aws or ARN)"
-  type        = string
-  default     = null
-}
-
-resource "aws_ecr_repository" "this" {
-  for_each             = toset(var.repositories)
-  name                 = each.key
-  image_tag_mutability = "MUTABLE"
-
-  tags = merge({
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
-  }, each.value.tags)
 }
 
 variable "repositories" {
@@ -36,7 +19,32 @@ variable "repositories" {
   }
 }
 
+locals {
+  enabled_repos = {
+    for k, v in var.repositories : k => v
+    if v.enabled
+  }
+}
+
+resource "aws_ecr_repository" "this" {
+  for_each             = local.enabled_repos
+  name                 = each.key
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  tags = merge({
+    Environment = var.environment_name
+    ManagedBy   = "terraform"
+    Application = "retail-store"
+  }, each.value.tags)
+}
+
 output "ecr_repository_arns" {
   description = "Map of ECR repository ARNs"
-  value       = { for k, v in aws_ecr_repository.this : k => v.arn if v.enabled }
+  value       = { for k, v in aws_ecr_repository.this : k => v.arn }
+}
+
+output "ecr_repository_urls" {
+  description = "Map of ECR repository URLs"
+  value       = { for k, v in aws_ecr_repository.this : k => v.repository_url }
 }

@@ -1,5 +1,4 @@
-# ECS Module - Cluster, Task Definitions, Services with IAM Roles
-# Creates complete ECS infrastructure in private subnets
+# ECS Fargate Module - Cluster, IAM roles, CloudWatch log group, SG, task & service
 
 variable "environment_name" {
   description = "Environment identifier"
@@ -7,231 +6,267 @@ variable "environment_name" {
 }
 
 variable "vpc_id" {
-  description = "VPC ID for ECS cluster deployment"
+  description = "VPC ID"
   type        = string
 }
 
 variable "private_subnet_ids" {
-  description = "Private subnet IDs for ECS Fargate tasks (2+ subnets for HA)"
+  description = "Private subnet IDs for Fargate tasks"
   type        = list(string)
 }
 
-# CloudWatch Log Group for all ECS tasks
-resource "aws_cloudwatch_log_group" "ecs_tasks" {
-  name              = "/ecs/${var.environment_name}/tasks"
-  retention_in_days = 30
-
+variable "container_insights_setting" {
+  description = "ECS Container Insights setting (enhanced or disabled)"
+  type        = string
+  default     = "disabled"
 }
 
-# ECS Cluster - Fargate only (no EC2)
+variable "service_name" {
+  description = "ECS service and container name"
+  type        = string
+  default     = "ui-service"
+}
+
+variable "container_image" {
+  description = "Container image URI"
+  type        = string
+  default     = null
+}
+
+variable "environment_vars" {
+  description = "Map of environment variables for the container"
+  type        = map(string)
+  default     = {}
+}
+
+variable "healthcheck_path" {
+  description = "HTTP path for container health checks"
+  type        = string
+  default     = "/"
+}
+
+variable "desired_count" {
+  description = "Desired number of Fargate tasks"
+  type        = number
+  default     = 1
+}
+
+variable "target_group_arn" {
+  description = "Optional ALB target group ARN to attach ECS service"
+  type        = string
+  default     = null
+}
+
+variable "alb_security_group_id" {
+  description = "Optional ALB security group ID allowed to reach ECS tasks"
+  type        = string
+  default     = null
+}
+
+variable "dynamodb_table_arn" {
+  description = "DynamoDB carts table ARN"
+  type        = string
+  default     = "*"
+}
+
+data "aws_region" "current" {}
+
+resource "aws_cloudwatch_log_group" "ecs" {
+  name              = "/ecs/${var.environment_name}"
+  retention_in_days = 7
+
+  tags = {
+    Environment = var.environment_name
+    ManagedBy   = "terraform"
+  }
+}
+
 resource "aws_ecs_cluster" "main" {
-  name = "${var.environment_name}-ecs-cluster"
+  name = "${var.environment_name}-cluster"
 
   setting {
     name  = "containerInsights"
     value = var.container_insights_setting
   }
 
-  capacity_providers = ["FARGATE"]
-  default_capacity_provider_strategy {
-    weight             = 1
-    capacity_providers = ["FARGATE"]
+  tags = {
+    Name        = "${var.environment_name}-cluster"
+    Environment = var.environment_name
+    ManagedBy   = "terraform"
   }
-
-  tags = merge({
-    Name      = var.environment_name
-    ManagedBy = "terraform"
-  }, {})
 }
 
-# IAM Role for ECS Tasks - Least Privilege for all services
+resource "aws_iam_role" "ecs_execution_role" {
+  name = "${var.environment_name}-ecs-exec-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_execution_policy" {
+  role       = aws_iam_role.ecs_execution_role.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
 resource "aws_iam_role" "ecs_task_role" {
   name = "${var.environment_name}-ecs-task-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Action = ["sts:AssumeRole"]
-        Effect = "Allow"
-        Principal = {
-          Service = "ecs-tasks.amazonaws.com"
-        }
-      }
-    ]
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
   })
-
 }
 
-# Attach IAM policies to ECS task role (least privilege)
-resource "aws_iam_role_policy_attachment" "ecs_task_ssm" {
-  role       = aws_iam_role.ecs_task_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceRole"
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_task_ecr_read" {
-  role       = aws_iam_role.ecs_task_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_task_logs" {
-  role       = aws_iam_role.ecs_task_role.name
-  policy_arn = "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"
-}
-
-# Additional custom policy for RDS/Redis/DynamoDB access
 resource "aws_iam_policy" "ecs_database_access" {
-  name = "${var.environment_name}-database-access"
+  name = "${var.environment_name}-ecs-dynamodb-policy"
+
   policy = jsonencode({
-    Statement = [
-      {
-        Action   = ["rds-db:connect"]
-        Effect   = "Allow"
-        Resource = "*"
-      },
-      {
-        Action   = ["elasticache:*"]
-        Effect   = "Allow"
-        Resource = "*"
-      },
-      {
-        Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
-        Effect   = "Allow"
-        Resource = "${module.dynamodb.dynamodb_table_arn}/*"
-      }
-    ]
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan"
+      ]
+      Resource = [
+        var.dynamodb_table_arn,
+        "${var.dynamodb_table_arn}/*"
+      ]
+    }]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "ecs_database_access_attach" {
+resource "aws_iam_role_policy_attachment" "ecs_task_dynamodb" {
   role       = aws_iam_role.ecs_task_role.name
   policy_arn = aws_iam_policy.ecs_database_access.arn
-
 }
 
-# ECS Task Definition for multi-container apps (UI + CloudWatch agent)
+resource "aws_security_group" "ecs_tasks" {
+  name        = "${var.environment_name}-ecs-tasks-sg"
+  description = "Security group for ECS Fargate tasks"
+  vpc_id      = var.vpc_id
+
+  egress {
+    description = "Allow all outbound traffic (ECR, RDS, Redis, DynamoDB, internet)"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name        = "${var.environment_name}-ecs-tasks-sg"
+    Environment = var.environment_name
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_security_group_rule" "allow_alb_to_ecs" {
+  count                    = var.alb_security_group_id != null ? 1 : 0
+  type                     = "ingress"
+  from_port                = 8080
+  to_port                  = 8080
+  protocol                 = "tcp"
+  source_security_group_id = var.alb_security_group_id
+  security_group_id        = aws_security_group.ecs_tasks.id
+  description              = "Allow traffic from ALB to ECS tasks"
+}
+
 resource "aws_ecs_task_definition" "web_app" {
-  family                   = "${var.environment_name}-web-app-task"
+  family                   = "${var.environment_name}-${var.service_name}"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   cpu                      = "256"
   memory                   = "512"
-  execution_role_arn       = aws_iam_role.ecs_task_role.arn
+  execution_role_arn       = aws_iam_role.ecs_execution_role.arn
   task_role_arn            = aws_iam_role.ecs_task_role.arn
 
   container_definitions = jsonencode([
     {
       name      = var.service_name
-      image     = var.container_image
+      image     = coalesce(var.container_image, "public.ecr.aws/aws-containers/retail-store-sample-ui:latest")
       essential = true
-
       portMappings = [
         {
           containerPort = 8080
           hostPort      = 8080
           protocol      = "tcp"
-          name          = "${var.service_name}-http"
         }
       ]
-
-      environment = jsondecode(var.environment_vars)
-
+      environment = [
+        for k, v in var.environment_vars : {
+          name  = k
+          value = tostring(v)
+        }
+      ]
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.ecs_tasks.name
+          "awslogs-group"         = aws_cloudwatch_log_group.ecs.name
           "awslogs-region"        = data.aws_region.current.name
           "awslogs-stream-prefix" = var.service_name
         }
       }
-
       healthCheck = {
-        command     = ["CMD", "wget", "-q", "--spider", "-O-", "${var.healthcheck_path}"]
-        interval    = 10
+        command     = ["CMD-SHELL", "wget -q --spider http://localhost:8080${var.healthcheck_path} || exit 1"]
+        interval    = 30
         timeout     = 5
         retries     = 3
-        startPeriod = 60
+        startPeriod = 15
       }
-
-      # Resource limits for Fargate
-      cpu    = "256"
-      memory = "512"
-    },
-    {
-      name      = "cloudwatch-agent"
-      essential = true
-
-      environment = jsonencode([
-        {
-          name = "CW_CONFIG_CONTENT"
-          value = jsonencode({
-            agent = {}
-            traces = {
-              traces_collected = {
-                otlp = {}
-              }
-            }
-          })
-        }
-      ])
-
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.ecs_tasks.name
-          "awslogs-region"        = data.aws_region.current.name
-          "awslogs-stream-prefix" = "cloudwatch-agent"
-        }
-      }
-
-      portMappings = [
-        {
-          containerPort = 4318
-          protocol      = "tcp"
-        }
-      ]
     }
   ])
 }
 
-# ECS Service - Deploy task definition to cluster
 resource "aws_ecs_service" "web_app" {
-  name            = "${var.environment_name}-${var.service_name}-service"
+  name            = "${var.environment_name}-${var.service_name}"
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.web_app.arn
   desired_count   = var.desired_count
-
-  launch_type = "FARGATE"
+  launch_type     = "FARGATE"
 
   network_configuration {
     subnets          = var.private_subnet_ids
     security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false # Private-only for Fargate
+    assign_public_ip = false
   }
 
-  # Health check for service
-  health_check_grace_period_seconds = 60
-  health_check_interval_seconds     = 30
-  health_check_timeout_seconds      = 5
-  healthy_threshold                 = 2
-  unhealthy_threshold               = 2
-
+  dynamic "load_balancer" {
+    for_each = var.target_group_arn != null ? [1] : []
+    content {
+      target_group_arn = var.target_group_arn
+      container_name   = var.service_name
+      container_port   = 8080
+    }
+  }
 }
 
-resource "aws_security_group" "ecs_tasks" {
-  name        = "${var.environment_name}-ecs-tasks-sg"
-  description = "Security group for ECS Fargate tasks - allows outbound access only"
-  vpc_id      = var.vpc_id
-
+output "cluster_name" {
+  value = aws_ecs_cluster.main.name
 }
 
-# Allow outbound traffic to AWS services (RDS, Redis, DynamoDB)
-resource "aws_security_group_rule" "allow_db_outbound" {
-  type              = "egress"
-  from_port         = 0
-  to_port           = 65535
-  protocol          = "tcp"
-  security_group_id = aws_security_group.ecs_tasks.id
+output "service_name" {
+  value = aws_ecs_service.web_app.name
 }
 
-data "aws_region" "current" {}
+output "ecs_tasks_security_group_id" {
+  value = aws_security_group.ecs_tasks.id
+}
+
+output "log_group_arn" {
+  value = aws_cloudwatch_log_group.ecs.arn
+}
