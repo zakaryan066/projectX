@@ -78,3 +78,5 @@ To clean up:
 ```
 docker compose down
 ```
+
+<!-- Built and pushed to Amazon ECR (eu-central-1) via GitHub Actions! -->
