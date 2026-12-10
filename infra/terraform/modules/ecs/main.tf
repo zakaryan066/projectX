@@ -144,12 +144,12 @@ resource "aws_security_group" "ecs_tasks" {
 }
 
 resource "aws_security_group_rule" "allow_alb_to_ecs" {
-  count                    = var.alb_security_group_id != null ? 1 : 0
+  for_each                 = var.alb_security_group_id != null ? toset([var.alb_security_group_id]) : toset([])
   type                     = "ingress"
   from_port                = 8080
   to_port                  = 8080
   protocol                 = "tcp"
-  source_security_group_id = var.alb_security_group_id
+  source_security_group_id = each.value
   security_group_id        = aws_security_group.ecs_tasks.id
   description              = "Allow traffic from ALB to ECS tasks"
 }
