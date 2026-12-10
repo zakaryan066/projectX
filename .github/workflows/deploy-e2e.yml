@@ -1,10 +1,9 @@
-# Deploy to AWS ECS (eu-central-1) using Terraform-managed infrastructure
 name: Deploy to ECS E2E
 
 on:
   push:
     branches: [main]
-    paths: ['**']
+    paths: ['infra/**']
   workflow_dispatch:
     inputs:
       environment:
@@ -14,13 +13,16 @@ on:
 
 env:
   AWS_REGION: eu-central-1
-  REGISTRY: public.ecr.aws/zaqaryann/projectX
-  IMAGE_NAME: app
+  AWS_ACCOUNT_ID: "066282757289"
+  ECR_REPO: retail-store-sample-ui
 
 jobs:
   deploy-e2e:
     name: Deploy to ECS
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,55 +30,31 @@ jobs:
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ vars.PROJECT_AWS_ACCOUNT_ID }}:role/ecr-deploy-role
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Get latest image from ECR
-        id: get-image
-        run: |
-          TAG="${GITHUB_SHA}"
-          IMAGE_URI="$REGISTRY/$IMAGE_NAME:$TAG"
-          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_OUTPUT
-
-      - name: Pull image to verify
-        run: |
-          docker pull ${{ steps.get-image.outputs.IMAGE_URI }} || true
-
-      - name: Deploy to ECS via Terraform Cloud/Workspace
+      - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.6.0
 
-      - name: Set Terraform workspace for deploy
+      - name: Terraform Init and Validate
+        run: |
+          terraform init -input=false
+          terraform validate
+
+      - name: Terraform Plan
         run: |
           ENV="${{ github.event.inputs.environment || 'dev' }}"
-          if [ "$ENV" == "prod" ]; then
-            tf workspace select -or-create "${ENV}"
-          else
-            tf workspace select -or-create "development"
-          fi
+          IMAGE_URI="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPO }}:${{ github.sha }}"
+          terraform plan -input=false \
+            -var="environment_name=${ENV}" \
+            -var="container_image=${IMAGE_URI}"
 
-      - name: Run Terraform deploy
-        run: |
-          set -x
-          terraform init -backend=false
-          terraform apply \
-            -auto-approve \
-            -var-file="envs/${{ github.event.inputs.environment || 'dev' }}.tfvars" \
-            <<EOF
-image_uri = "${{ steps.get-image.outputs.IMAGE_URI }}"
-environment_name = "${{ github.event.inputs.environment || 'dev' }}"
-EOF
-
-      - name: Verify deployment
+      - name: Verify ECS Service
         uses: aws-actions/aws-ecs-get-service-status@v2
         with:
-          service-name: projectX-app-${{ github.event.inputs.environment || 'dev' }}
-          cluster-name: ${{ vars.ECS_CLUSTER_NAME }}
+          service-name: ${{ github.event.inputs.environment || 'dev' }}-ui-service
+          cluster-name: ${{ github.event.inputs.environment || 'dev' }}-cluster
           region: ${{ env.AWS_REGION }}
-
-      - name: Output deployment summary
-        run: |
-          echo "✅ Deployment complete!"
-          echo "📦 Image: ${{ steps.get-image.outputs.IMAGE_URI }}"
-          echo "🌍 Region: ${{ env.AWS_REGION }}"
