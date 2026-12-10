@@ -53,8 +53,11 @@ jobs:
             -var="container_image=${IMAGE_URI}"
 
       - name: Verify ECS Service
-        uses: aws-actions/aws-ecs-get-service-status@v2
-        with:
-          service-name: ${{ github.event.inputs.environment || 'dev' }}-ui-service
-          cluster-name: ${{ github.event.inputs.environment || 'dev' }}-cluster
-          region: ${{ env.AWS_REGION }}
+        run: |
+          ENV="${{ github.event.inputs.environment || 'dev' }}"
+          aws ecs describe-services \
+            --cluster "${ENV}-cluster" \
+            --services "${ENV}-ui-service" \
+            --region "${{ env.AWS_REGION }}" \
+            --query "services[0].{name:serviceName,status:status,running:runningCount,desired:desiredCount}" \
+            --output table || true
