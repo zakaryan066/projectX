@@ -80,3 +80,5 @@ docker compose down
 ```
 
 <!-- Built and pushed to Amazon ECR (eu-central-1) via GitHub Actions! -->
+
+<!-- Trigger build after updating build context to ./src/ui -->
