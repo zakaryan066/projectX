@@ -1,76 +1,55 @@
-# RDS PostgreSQL Module - Catalog & Orders databases in private subnets
-
 variable "environment_name" {
-  description = "Environment identifier"
-  type        = string
+  type = string
 }
 
 variable "vpc_id" {
-  description = "VPC ID"
-  type        = string
+  type = string
 }
 
 variable "private_subnet_ids" {
-  description = "Private subnet IDs for RDS subnet group"
-  type        = list(string)
+  type = list(string)
 }
 
 variable "catalog_db_name" {
-  description = "Catalog database name"
-  type        = string
-  default     = "catalogdb"
+  type    = string
+  default = "catalogdb"
 }
 
 variable "orders_db_name" {
-  description = "Orders database name"
-  type        = string
-  default     = "ordersdb"
+  type    = string
+  default = "ordersdb"
 }
 
 variable "master_username" {
-  description = "Master DB username"
-  type        = string
-  default     = "capstone_admin"
+  type    = string
+  default = "capstone_admin"
 }
 
 variable "db_password" {
-  description = "Master DB password"
-  type        = string
-  sensitive   = true
+  type      = string
+  sensitive = true
 }
 
 variable "allowed_cidr_blocks" {
-  description = "CIDR blocks allowed to connect to PostgreSQL"
-  type        = list(string)
-  default     = ["10.0.0.0/16"]
+  type    = list(string)
+  default = ["10.0.0.0/16"]
 }
 
 resource "aws_db_subnet_group" "rds" {
   name       = "${var.environment_name}-rds-subnet-group"
   subnet_ids = var.private_subnet_ids
-
-  tags = {
-    Name      = "${var.environment_name}-rds-subnet-group"
-    ManagedBy = "terraform"
-  }
 }
 
 resource "aws_security_group" "rds_access" {
   name        = "${var.environment_name}-rds-sg"
-  description = "Allow PostgreSQL access from private VPC subnets"
+  description = "Allow PostgreSQL access from VPC"
   vpc_id      = var.vpc_id
 
   egress {
-    description = "Allow all outbound traffic"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = {
-    Name      = "${var.environment_name}-rds-sg"
-    ManagedBy = "terraform"
   }
 }
 
@@ -81,7 +60,7 @@ resource "aws_security_group_rule" "allow_postgres" {
   protocol          = "tcp"
   cidr_blocks       = var.allowed_cidr_blocks
   security_group_id = aws_security_group.rds_access.id
-  description       = "Allow PostgreSQL from VPC CIDR"
+  description       = "Allow PostgreSQL from VPC"
 }
 
 resource "aws_db_instance" "catalog_db" {
@@ -97,12 +76,6 @@ resource "aws_db_instance" "catalog_db" {
   vpc_security_group_ids = [aws_security_group.rds_access.id]
   skip_final_snapshot    = true
   publicly_accessible    = false
-
-  tags = {
-    Name        = "${var.environment_name}-catalog-db"
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
-  }
 }
 
 resource "aws_db_instance" "orders_db" {
@@ -118,12 +91,6 @@ resource "aws_db_instance" "orders_db" {
   vpc_security_group_ids = [aws_security_group.rds_access.id]
   skip_final_snapshot    = true
   publicly_accessible    = false
-
-  tags = {
-    Name        = "${var.environment_name}-orders-db"
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
-  }
 }
 
 output "catalog_db_endpoint" {

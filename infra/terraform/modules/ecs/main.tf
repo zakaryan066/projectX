@@ -1,72 +1,58 @@
-# ECS Fargate Module - Cluster, IAM roles, CloudWatch log group, SG, task & service
-
 variable "environment_name" {
-  description = "Environment identifier"
-  type        = string
+  type = string
 }
 
 variable "vpc_id" {
-  description = "VPC ID"
-  type        = string
+  type = string
 }
 
 variable "private_subnet_ids" {
-  description = "Private subnet IDs for Fargate tasks"
-  type        = list(string)
+  type = list(string)
 }
 
 variable "container_insights_setting" {
-  description = "ECS Container Insights setting (enhanced or disabled)"
-  type        = string
-  default     = "disabled"
+  type    = string
+  default = "disabled"
 }
 
 variable "service_name" {
-  description = "ECS service and container name"
-  type        = string
-  default     = "ui-service"
+  type    = string
+  default = "ui-service"
 }
 
 variable "container_image" {
-  description = "Container image URI"
-  type        = string
-  default     = null
+  type    = string
+  default = null
 }
 
 variable "environment_vars" {
-  description = "Map of environment variables for the container"
-  type        = map(string)
-  default     = {}
+  type    = map(string)
+  default = {}
 }
 
 variable "healthcheck_path" {
-  description = "HTTP path for container health checks"
-  type        = string
-  default     = "/"
+  type    = string
+  default = "/"
 }
 
 variable "desired_count" {
-  description = "Desired number of Fargate tasks"
-  type        = number
-  default     = 1
+  type    = number
+  default = 1
 }
 
 variable "target_group_arn" {
-  description = "Optional ALB target group ARN to attach ECS service"
-  type        = string
-  default     = null
+  type    = string
+  default = null
 }
 
 variable "alb_security_group_id" {
-  description = "Optional ALB security group ID allowed to reach ECS tasks"
-  type        = string
-  default     = null
+  type    = string
+  default = null
 }
 
 variable "dynamodb_table_arn" {
-  description = "DynamoDB carts table ARN"
-  type        = string
-  default     = "*"
+  type    = string
+  default = "*"
 }
 
 data "aws_region" "current" {}
@@ -74,11 +60,6 @@ data "aws_region" "current" {}
 resource "aws_cloudwatch_log_group" "ecs" {
   name              = "/ecs/${var.environment_name}"
   retention_in_days = 7
-
-  tags = {
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
-  }
 }
 
 resource "aws_ecs_cluster" "main" {
@@ -87,12 +68,6 @@ resource "aws_ecs_cluster" "main" {
   setting {
     name  = "containerInsights"
     value = var.container_insights_setting
-  }
-
-  tags = {
-    Name        = "${var.environment_name}-cluster"
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
   }
 }
 
@@ -161,17 +136,10 @@ resource "aws_security_group" "ecs_tasks" {
   vpc_id      = var.vpc_id
 
   egress {
-    description = "Allow all outbound traffic (ECR, RDS, Redis, DynamoDB, internet)"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = {
-    Name        = "${var.environment_name}-ecs-tasks-sg"
-    Environment = var.environment_name
-    ManagedBy   = "terraform"
   }
 }
 

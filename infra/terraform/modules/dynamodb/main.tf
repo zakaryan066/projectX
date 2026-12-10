@@ -1,14 +1,10 @@
-# DynamoDB Module - Carts table for eu-central-1
-
 variable "environment_name" {
-  description = "Environment identifier"
-  type        = string
+  type = string
 }
 
 variable "table_name" {
-  description = "DynamoDB table name for carts"
-  type        = string
-  default     = "cart-items"
+  type    = string
+  default = "cart-items"
 }
 
 resource "aws_dynamodb_table" "carts" {
@@ -46,7 +42,6 @@ resource "aws_dynamodb_table" "carts" {
     Name        = "${var.environment_name}-${var.table_name}"
     Environment = var.environment_name
     ManagedBy   = "terraform"
-    Application = "retail-store"
   }
 }
 
