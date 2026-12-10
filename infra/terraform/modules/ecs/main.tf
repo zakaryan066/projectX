@@ -144,7 +144,6 @@ resource "aws_security_group" "ecs_tasks" {
 }
 
 resource "aws_security_group_rule" "allow_alb_to_ecs" {
-  for_each                 = var.alb_security_group_id != null ? tomap({ "enabled" = true }) : tomap({})
   type                     = "ingress"
   from_port                = 8080
   to_port                  = 8080
