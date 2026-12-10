@@ -1,0 +1,82 @@
+# Deploy to AWS ECS (eu-central-1) using Terraform-managed infrastructure
+name: Deploy to ECS E2E
+
+on:
+  push:
+    branches: [main]
+    paths: ['**']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment'
+        required: true
+        default: 'dev'
+
+env:
+  AWS_REGION: eu-central-1
+  REGISTRY: public.ecr.aws/zaqaryann/projectX
+  IMAGE_NAME: app
+
+jobs:
+  deploy-e2e:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.PROJECT_AWS_ACCOUNT_ID }}:role/ecr-deploy-role
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get latest image from ECR
+        id: get-image
+        run: |
+          TAG="${GITHUB_SHA}"
+          IMAGE_URI="$REGISTRY/$IMAGE_NAME:$TAG"
+          echo "IMAGE_URI=$IMAGE_URI" >> $GITHUB_OUTPUT
+
+      - name: Pull image to verify
+        run: |
+          docker pull ${{ steps.get-image.outputs.IMAGE_URI }} || true
+
+      - name: Deploy to ECS via Terraform Cloud/Workspace
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.0
+
+      - name: Set Terraform workspace for deploy
+        run: |
+          ENV="${{ github.event.inputs.environment || 'dev' }}"
+          if [ "$ENV" == "prod" ]; then
+            tf workspace select -or-create "${ENV}"
+          else
+            tf workspace select -or-create "development"
+          fi
+
+      - name: Run Terraform deploy
+        run: |
+          set -x
+          terraform init -backend=false
+          terraform apply \
+            -auto-approve \
+            -var-file="envs/${{ github.event.inputs.environment || 'dev' }}.tfvars" \
+            <<EOF
+image_uri = "${{ steps.get-image.outputs.IMAGE_URI }}"
+environment_name = "${{ github.event.inputs.environment || 'dev' }}"
+EOF
+
+      - name: Verify deployment
+        uses: aws-actions/aws-ecs-get-service-status@v2
+        with:
+          service-name: projectX-app-${{ github.event.inputs.environment || 'dev' }}
+          cluster-name: ${{ vars.ECS_CLUSTER_NAME }}
+          region: ${{ env.AWS_REGION }}
+
+      - name: Output deployment summary
+        run: |
+          echo "✅ Deployment complete!"
+          echo "📦 Image: ${{ steps.get-image.outputs.IMAGE_URI }}"
+          echo "🌍 Region: ${{ env.AWS_REGION }}"

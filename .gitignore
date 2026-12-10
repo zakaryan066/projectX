@@ -1,0 +1,37 @@
+# Terraform State Files - Never commit these!
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# IDE and editor files
+.idea/
+.vscode/settings.json
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment variables (secrets)
+.env
+.env.local
+.env.*.local
+!vendor/.env
+
+# Docker volumes (not containers)
+volumes/
+docker-compose.override.yml
+
+# Node.js dependencies (if using for checkout service)
+node_modules/
+
+# Build artifacts
+dist/
+build/
+
+# IDE lock files
+.idea/
+.vscode/settings.json
+*.swp
+*.swo
+*~
+.DS_Store

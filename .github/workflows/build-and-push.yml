@@ -1,0 +1,65 @@
+# Build & Push Docker Images to ECR (eu-central-1)
+name: Build and Push Docker Image
+
+on:
+  push:
+    branches: [main, develop]
+    paths: ['src/**']
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: public.ecr.aws/zaqaryann/projectX
+  IMAGE_NAME: app
+  AWS_REGION: eu-central-1
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.PROJECT_AWS_ACCOUNT_ID }}:role/ecr-push-role
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push Docker image
+        run: |
+          BUILD_VERSION=${{ github.sha }}
+          TAGS="latest $BUILD_VERSION"
+          
+          docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAGS[0]} .
+          for tag in "${TAGS[@]:1}"; do
+            docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$tag
+          done
+          
+          docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAGS[0]}
+          for tag in "${TAGS[@]:1}"; do
+            docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$tag
+          done
+
+      - name: Invalidate ECR cache (if cached)
+        run: |
+          if [ -n "${{ github.event.pull_request.head.sha }}" ]; then
+            CACHE_DESCR="sha-${GITHUB_SHA}"
+            aws ecr describe-images \
+              --registry-id ${{ env.AWS_ACCOUNT_ID }} \
+              --repository-name projectX-app \
+              --image-ids imageId="${{ env.REGISTRY }}:cache" \
+              2>/dev/null | grep -q "NotFound" || \
+            aws ecr batch-delete-image \
+              --registry-id ${{ env.AWS_ACCOUNT_ID }} \
+              --repository-name projectX-app \
+              --image-ids imageId="sha-${GITHUB_SHA}"
+          fi
+
+      - name: Output ECR URI
+        run: |
+          echo "📦 Image pushed to: ${{ env.REGISTRY }}:${{ github.sha }}"
