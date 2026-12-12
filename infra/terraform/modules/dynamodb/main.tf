@@ -7,8 +7,6 @@ variable "table_name" {
   default = "cart-items"
 }
 
-# Схема соответствует сервису cart (DynamoItemEntity):
-# ключ раздела "id" и глобальный индекс по "customerId".
 resource "aws_dynamodb_table" "carts" {
   name         = "${var.environment_name}-${var.table_name}"
   billing_mode = "PAY_PER_REQUEST"

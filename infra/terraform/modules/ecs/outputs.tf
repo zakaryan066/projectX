@@ -1,4 +1,3 @@
-# Outputs for all ECS services
 output "ui_service_url" {
   description = "UI service URL"
   value       = "${var.environment_name}-ui-service.localhost"

@@ -1,4 +1,3 @@
-# Capstone Terraform Variables - Complete wiring for eu-central-1 ECS Infrastructure
 
 variable "aws_region" {
   description = "AWS Region for deployment (Frankfurt)"

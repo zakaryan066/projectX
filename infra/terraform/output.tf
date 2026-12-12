@@ -1,4 +1,3 @@
-# Capstone Terraform Outputs - Placeholder URLs (real URLs after ECS deployment)
 
 output "application_url" {
   description = "UI service URL where the application can be accessed"

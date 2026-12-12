@@ -21,7 +21,6 @@ resource "aws_service_discovery_service" "svc" {
   }
 }
 
-# Разрешаем задачам ходить друг к другу по порту 8080
 resource "aws_security_group_rule" "tasks_to_tasks" {
   type                     = "ingress"
   from_port                = 8080

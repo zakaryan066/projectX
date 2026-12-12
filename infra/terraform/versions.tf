@@ -1,5 +1,3 @@
-# Capstone Terraform - European Region (eu-central-1)
-# This project demonstrates AWS ECS Fargate without Kubernetes
 
 terraform {
   required_version = ">= 1.11"

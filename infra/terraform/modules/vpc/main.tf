@@ -1,4 +1,3 @@
-# Simple VPC Module - No external dependencies
 
 variable "environment_name" {
   description = "Environment identifier"
