@@ -63,9 +63,19 @@ resource "aws_security_group_rule" "allow_postgres" {
   description       = "Allow PostgreSQL from VPC"
 }
 
+resource "aws_security_group_rule" "allow_mysql" {
+  type              = "ingress"
+  from_port         = 3306
+  to_port           = 3306
+  protocol          = "tcp"
+  cidr_blocks       = var.allowed_cidr_blocks
+  security_group_id = aws_security_group.rds_access.id
+  description       = "Allow MySQL from VPC (catalog)"
+}
+
 resource "aws_db_instance" "catalog_db" {
   identifier             = "${var.environment_name}-catalog-db"
-  engine                 = "postgres"
+  engine                 = "mysql"
   instance_class         = "db.t3.micro"
   allocated_storage      = 20
   storage_type           = "gp3"
@@ -107,4 +117,8 @@ output "rds_port" {
 
 output "rds_security_group_id" {
   value = aws_security_group.rds_access.id
+}
+
+output "catalog_db_port" {
+  value = 3306
 }

@@ -35,3 +35,7 @@ build/
 *.swo
 *~
 .DS_Store
+
+# Terraform plan files (may contain secrets)
+tfplan
+*.tfplan

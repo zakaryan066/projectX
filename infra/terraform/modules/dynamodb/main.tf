@@ -7,31 +7,27 @@ variable "table_name" {
   default = "cart-items"
 }
 
+# Схема соответствует сервису cart (DynamoItemEntity):
+# ключ раздела "id" и глобальный индекс по "customerId".
 resource "aws_dynamodb_table" "carts" {
   name         = "${var.environment_name}-${var.table_name}"
   billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "cart_id"
+  hash_key     = "id"
 
   attribute {
-    name = "cart_id"
+    name = "id"
     type = "S"
   }
 
   attribute {
-    name = "updated_at"
+    name = "customerId"
     type = "S"
   }
 
   global_secondary_index {
-    name            = "updated-at-index"
-    hash_key        = "cart_id"
-    range_key       = "updated_at"
+    name            = "idx_global_customerId"
+    hash_key        = "customerId"
     projection_type = "ALL"
-  }
-
-  ttl {
-    attribute_name = "expires_at"
-    enabled        = true
   }
 
   point_in_time_recovery {

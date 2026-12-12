@@ -54,12 +54,17 @@ module "ecs" {
   container_insights_setting = var.container_insights_setting
   service_name               = var.service_name
   container_image            = var.container_image
-  environment_vars           = var.environment_vars
-  healthcheck_path           = var.healthcheck_path
-  desired_count              = var.desired_count
-  target_group_arn           = module.alb.target_group_arn
-  alb_security_group_id      = module.alb.alb_security_group_id
-  dynamodb_table_arn         = module.dynamodb.dynamodb_table_arn
+  environment_vars = merge(var.environment_vars, {
+    RETAIL_UI_ENDPOINTS_CATALOG  = "http://catalog.projectx.local:8080"
+    RETAIL_UI_ENDPOINTS_CARTS    = "http://cart.projectx.local:8080"
+    RETAIL_UI_ENDPOINTS_ORDERS   = "http://orders.projectx.local:8080"
+    RETAIL_UI_ENDPOINTS_CHECKOUT = "http://checkout.projectx.local:8080"
+  })
+  healthcheck_path      = var.healthcheck_path
+  desired_count         = var.desired_count
+  target_group_arn      = module.alb.target_group_arn
+  alb_security_group_id = module.alb.alb_security_group_id
+  dynamodb_table_arn    = module.dynamodb.dynamodb_table_arn
 }
 
 output "cloudwatch_log_group" { value = module.ecs.log_group_arn }

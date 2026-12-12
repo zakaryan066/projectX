@@ -189,11 +189,11 @@ resource "aws_ecs_task_definition" "web_app" {
         }
       }
       healthCheck = {
-        command     = ["CMD-SHELL", "wget -q --spider http://localhost:8080${var.healthcheck_path} || exit 1"]
+        command     = ["CMD-SHELL", "curl -fs -o /dev/null http://localhost:8080${var.healthcheck_path} || exit 1"]
         interval    = 30
         timeout     = 5
         retries     = 3
-        startPeriod = 15
+        startPeriod = 120
       }
     }
   ])
