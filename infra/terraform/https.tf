@@ -42,16 +42,6 @@ resource "aws_acm_certificate_validation" "main" {
   validation_record_fqdns = [for r in aws_route53_record.cert_validation : r.fqdn]
 }
 
-resource "aws_security_group_rule" "alb_https" {
-  type              = "ingress"
-  from_port         = 443
-  to_port           = 443
-  protocol          = "tcp"
-  cidr_blocks       = ["0.0.0.0/0"]
-  security_group_id = module.alb.alb_security_group_id
-  description       = "HTTPS from the internet"
-}
-
 resource "aws_lb_listener" "https" {
   load_balancer_arn = data.aws_lb.app.arn
   port              = 443
