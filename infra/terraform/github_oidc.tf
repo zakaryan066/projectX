@@ -3,8 +3,8 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  github_repo = "zakaryan066/projectX"
-  account_id  = data.aws_caller_identity.current.account_id
+  github_subject = "zakaryan066@261443562/projectX@1491544827"
+  account_id     = data.aws_caller_identity.current.account_id
 }
 
 resource "aws_iam_role" "github_actions" {
@@ -20,8 +20,8 @@ resource "aws_iam_role" "github_actions" {
         StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
         StringLike = {
           "token.actions.githubusercontent.com:sub" = [
-            "repo:${local.github_repo}:ref:refs/heads/main",
-            "repo:${local.github_repo}:pull_request"
+            "repo:${local.github_subject}:ref:refs/heads/main",
+            "repo:${local.github_subject}:pull_request"
           ]
         }
       }
