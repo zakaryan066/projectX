@@ -2,18 +2,37 @@ name: Terraform
 
 on:
   pull_request:
-    paths: ['infra/**']
+    branches: [main]
+    paths: ['infra/**', '.github/workflows/terraform.yml']
   push:
     branches: [main]
-    paths: ['infra/**']
+    paths: ['infra/**', '.github/workflows/terraform.yml']
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
-  terraform:
+  validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  deploy:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     defaults:
       run:
         working-directory: infra/terraform
@@ -27,7 +46,5 @@ jobs:
         with:
           terraform_version: 1.12.2
       - run: terraform init -input=false
-      - run: terraform validate
       - run: terraform plan -input=false -out=tfplan
-      - if: github.event_name == 'push'
-        run: terraform apply -input=false tfplan
+      - run: terraform apply -input=false tfplan

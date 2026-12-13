@@ -20,8 +20,7 @@ resource "aws_iam_role" "github_actions" {
         StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
         StringLike = {
           "token.actions.githubusercontent.com:sub" = [
-            "repo:${local.github_subject}:ref:refs/heads/main",
-            "repo:${local.github_subject}:pull_request"
+            "repo:${local.github_subject}:ref:refs/heads/main"
           ]
         }
       }
