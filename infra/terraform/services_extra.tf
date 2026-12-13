@@ -39,6 +39,9 @@ locals {
       env = {
         SERVER_TOMCAT_ACCESSLOG_ENABLED    = "true"
         RETAIL_ORDERS_PERSISTENCE_PROVIDER = "postgres"
+        RETAIL_ORDERS_MESSAGING_PROVIDER   = "sqs"
+        RETAIL_ORDERS_MESSAGING_SQS_TOPIC  = aws_sqs_queue.orders.name
+        AWS_REGION                         = var.aws_region
         RETAIL_ORDERS_PERSISTENCE_ENDPOINT = "${module.rds.orders_db_endpoint}:${module.rds.rds_port}"
         RETAIL_ORDERS_PERSISTENCE_NAME     = var.db_names.orders
         RETAIL_ORDERS_PERSISTENCE_USERNAME = var.rds_master_username
@@ -56,7 +59,7 @@ resource "aws_ecs_task_definition" "extra" {
   cpu                      = "256"
   memory                   = "512"
   execution_role_arn       = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/projectx-ecs-exec-role"
-  task_role_arn            = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/projectx-ecs-task-role"
+  task_role_arn            = each.key == "orders" ? aws_iam_role.orders_task.arn : "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/projectx-ecs-task-role"
 
   container_definitions = jsonencode([
     {
