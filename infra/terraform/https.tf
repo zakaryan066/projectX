@@ -7,10 +7,6 @@ data "aws_route53_zone" "main" {
   private_zone = false
 }
 
-data "aws_lb" "app" {
-  name = "${var.environment_name}-app-alb"
-}
-
 resource "aws_acm_certificate" "main" {
   domain_name       = local.domain_name
   validation_method = "DNS"
@@ -43,7 +39,7 @@ resource "aws_acm_certificate_validation" "main" {
 }
 
 resource "aws_lb_listener" "https" {
-  load_balancer_arn = data.aws_lb.app.arn
+  load_balancer_arn = module.alb.alb_arn
   port              = 443
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
@@ -61,8 +57,8 @@ resource "aws_route53_record" "app" {
   type    = "A"
 
   alias {
-    name                   = data.aws_lb.app.dns_name
-    zone_id                = data.aws_lb.app.zone_id
+    name                   = module.alb.alb_dns_name
+    zone_id                = module.alb.alb_zone_id
     evaluate_target_health = true
   }
 }

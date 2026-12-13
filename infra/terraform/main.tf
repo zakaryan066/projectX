@@ -8,6 +8,7 @@ module "vpc_networking" {
 }
 
 module "alb" {
+  domain_name       = local.domain_name
   source            = "./modules/alb"
   environment_name  = var.environment_name
   vpc_id            = module.vpc_networking.vpc_id
@@ -47,6 +48,7 @@ module "ecr" {
 }
 
 module "ecs" {
+  depends_on                 = [aws_lb_listener.https]
   source                     = "./modules/ecs"
   environment_name           = var.environment_name
   vpc_id                     = module.vpc_networking.vpc_id

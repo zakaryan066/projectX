@@ -1,3 +1,7 @@
+variable "domain_name" {
+  type = string
+}
+
 variable "environment_name" {
   type = string
 }
@@ -42,8 +46,14 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.web_app.arn
+    type = "redirect"
+
+    redirect {
+      host        = var.domain_name
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
   }
 }
 
@@ -82,4 +92,12 @@ output "alb_security_group_id" {
 
 output "target_group_arn" {
   value = aws_lb_target_group.web_app.arn
+}
+
+output "alb_arn" {
+  value = aws_lb.app_alb.arn
+}
+
+output "alb_zone_id" {
+  value = aws_lb.app_alb.zone_id
 }
