@@ -85,6 +85,7 @@ resource "aws_db_instance" "catalog_db" {
   db_subnet_group_name   = aws_db_subnet_group.rds.name
   vpc_security_group_ids = [aws_security_group.rds_access.id]
   skip_final_snapshot    = true
+  apply_immediately      = true
   publicly_accessible    = false
 }
 
@@ -100,6 +101,7 @@ resource "aws_db_instance" "orders_db" {
   db_subnet_group_name   = aws_db_subnet_group.rds.name
   vpc_security_group_ids = [aws_security_group.rds_access.id]
   skip_final_snapshot    = true
+  apply_immediately      = true
   publicly_accessible    = false
 }
 

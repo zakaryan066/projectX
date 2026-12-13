@@ -45,13 +45,6 @@ variable "dynamodb_table_name" {
   default     = "cart-items"
 }
 
-variable "db_password" {
-  description = "Master password for RDS databases (use secrets manager in production)"
-  type        = string
-  sensitive   = true
-  default     = "test-password-please-change-on-deploy"
-}
-
 variable "rds_master_username" {
   description = "RDS master username (can use Secrets Manager in production)"
   type        = string
@@ -86,12 +79,6 @@ variable "container_images" {
     orders   = optional(string, "latest")
   })
   default = {}
-}
-
-variable "al_domain_name" {
-  description = "Optional domain name to point ALB to (for Route53 setup later)"
-  type        = string
-  default     = ""
 }
 
 variable "ecr_repositories" {

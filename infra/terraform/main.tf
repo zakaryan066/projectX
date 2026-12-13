@@ -22,7 +22,7 @@ module "rds" {
   catalog_db_name     = var.db_names.catalog
   orders_db_name      = var.db_names.orders
   master_username     = var.rds_master_username
-  db_password         = var.db_password
+  db_password         = random_password.db.result
   allowed_cidr_blocks = [var.vpc_cidr]
 }
 

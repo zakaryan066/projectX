@@ -9,7 +9,7 @@ locals {
         RETAIL_CATALOG_PERSISTENCE_USER     = var.rds_master_username
         RETAIL_CATALOG_PERSISTENCE_ENDPOINT = "${module.rds.catalog_db_endpoint}:${module.rds.catalog_db_port}"
         RETAIL_CATALOG_PERSISTENCE_DB_NAME  = var.db_names.catalog
-        RETAIL_CATALOG_PERSISTENCE_PASSWORD = var.db_password
+        RETAIL_CATALOG_PERSISTENCE_PASSWORD = random_password.db.result
         RETAIL_CATALOG_SEARCH_ENABLED       = "false"
       }
     }
@@ -42,7 +42,7 @@ locals {
         RETAIL_ORDERS_PERSISTENCE_ENDPOINT = "${module.rds.orders_db_endpoint}:${module.rds.rds_port}"
         RETAIL_ORDERS_PERSISTENCE_NAME     = var.db_names.orders
         RETAIL_ORDERS_PERSISTENCE_USERNAME = var.rds_master_username
-        RETAIL_ORDERS_PERSISTENCE_PASSWORD = var.db_password
+        RETAIL_ORDERS_PERSISTENCE_PASSWORD = random_password.db.result
       }
     }
   }
