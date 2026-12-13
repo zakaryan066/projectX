@@ -1,6 +1,6 @@
 # Retail Store on AWS — Capstone Project
 
-Live store: https://projectx.c-loud.am (the load balancer address http://projectx-app-alb-43715683.eu-central-1.elb.amazonaws.com also works over HTTP)
+Live store: https://projectx.c-loud.am (HTTP requests are automatically redirected to HTTPS).
 
 A microservices online shop (based on the open-source **AWS Containers Retail Sample**) deployed to **Amazon ECS on Fargate** in **eu-central-1 (Frankfurt)**, with all infrastructure written as **Terraform** code and built/deployed by **GitHub Actions**.
 
@@ -28,7 +28,7 @@ It is a small e-commerce store. A user browses products, adds them to a cart, an
 | Service | Language / framework | Responsibility | Data store |
 |---|---|---|---|
 | **ui** | Java 21 · Spring Boot · Thymeleaf | Web front-end; calls all other services | none (stateless) |
-| **catalog** | Go · Gin | Product list, tags, search | MariaDB (Compose) / MySQL (Helm) / PostgreSQL RDS (Terraform) |
+| **catalog** | Go · Gin | Product list, tags, search | MariaDB (Compose) / MySQL (Helm) / MySQL RDS (Terraform) |
 | **cart** | Java 21 · Spring Boot | Shopping carts | Amazon DynamoDB |
 | **checkout** | TypeScript · NestJS | Checkout session, shipping options | Redis |
 | **orders** | Java 21 · Spring Boot | Creates orders, publishes order events | PostgreSQL + SQS |
@@ -41,10 +41,10 @@ It is a small e-commerce store. A user browses products, adds them to a cart, an
 
 ```
 Internet
-   |  HTTPS :443 (HTTP :80)
+   |  HTTPS :443 (HTTP :80 redirects to HTTPS)
    v
 Application Load Balancer          public subnets (eu-central-1a / 1b)
-   |  :8080 (only from the task security group)
+   |  :8080 (ALB security group to ECS task security group)
    v
 ECS cluster (Fargate)              private subnets, outbound via NAT Gateway
    ui x2  --- Cloud Map DNS (projectx.local) --->  catalog x2 -> RDS MySQL
@@ -86,8 +86,8 @@ Each service owns its own compose file so it can also be run alone; `src/app/doc
 Clicking resources together in the AWS Console is slow, not repeatable, and not reviewable. With Terraform the whole environment (network, load balancer, databases, cluster) is **code**:
 - It can be reviewed in a pull request like any other code.
 - `terraform plan` shows exactly what will change *before* it changes.
-- The same code can create `dev`, `staging` and `prod` just by changing `environment_name`.
-- `terraform destroy` removes everything — important for a student account to avoid costs.
+- Local modules can be reused across environments, but separate environments require their own backend configuration, domain and environment-specific settings.
+- `terraform destroy` removes Terraform-managed resources — important for a student account to avoid costs.
 
 The code is split into **local modules** (`modules/vpc`, `modules/alb`, …) so each piece is small, has a single job, and can be reused. No third-party modules are used, so every resource is visible and explainable.
 
@@ -106,12 +106,12 @@ CI needs somewhere to push images and ECS needs somewhere to pull them from. ECR
 ### Application Load Balancer — single public entry point
 **Where:** `infra/terraform/modules/alb/`
 
-The containers run in **private** subnets with no public IP. The ALB is the only public component: it receives HTTP on port 80 and forwards to healthy tasks on port 8080. Its health check (`/`, 200-399) removes broken tasks from rotation automatically. Target type is `ip` because Fargate tasks get their own network interface (`awsvpc` mode).
+The containers run in **private** subnets with no public IP. The ALB is the only public component: it terminates HTTPS on port 443 using an ACM certificate and forwards requests to healthy tasks on port 8080. HTTP requests on port 80 receive a permanent 301 redirect to HTTPS. Its health check (`/`, 200-399) removes broken tasks from rotation automatically. Target type is `ip` because Fargate tasks get their own network interface (`awsvpc` mode).
 
 ### VPC with public + private subnets and a NAT Gateway
 **Where:** `infra/terraform/modules/vpc/`
 
-- **Two Availability Zones** (`eu-central-1a`, `1b`) — if one data centre fails, the other keeps serving. ALB and RDS both require at least two AZs.
+- **Two Availability Zones** (`eu-central-1a`, `1b`) — ALB and ECS are distributed across two AZs, but the single NAT Gateway and single-instance databases limit overall availability.
 - **Public subnets** — only the ALB and the NAT Gateway live here.
 - **Private subnets** — ECS tasks, RDS and Redis. Nothing here is reachable from the internet.
 - **NAT Gateway** — private tasks still need *outbound* internet (to pull images from ECR, send logs to CloudWatch). NAT allows outbound traffic without allowing inbound.
@@ -129,7 +129,7 @@ Locally the data stores run as containers, but in the cloud we use **managed ser
 | cart | **DynamoDB** (on-demand) | Table schema matches the cart code: partition key `id` and a global index `idx_global_customerId` on `customerId`. Point-in-time recovery is enabled. |
 | orders events | **SQS** queue `projectx-orders-events` | The orders service publishes order events to SQS; the queue is encrypted with SQS-managed keys. |
 
-Database passwords are generated by Terraform (`random_password`) and exist only in the encrypted remote state and in the task environment.
+Database passwords are generated by Terraform (`random_password`). They are stored in encrypted remote state and passed to ECS containers through environment variables. AWS Secrets Manager integration is a future improvement.
 
 ### CloudWatch Logs
 **Where:** `aws_cloudwatch_log_group` in `modules/ecs/main.tf`
@@ -142,17 +142,17 @@ Fargate has no server to SSH into, so container stdout/stderr is shipped to Clou
 - **Task execution role**: used by ECS to pull images from ECR and write logs (AWS-managed `AmazonECSTaskExecutionRolePolicy`).
 - **Task role** (ui, catalog, cart, checkout): application permissions limited to the cart DynamoDB table.
 - **Orders task role**: only `SendMessage`, `GetQueueUrl` and `GetQueueAttributes` on the orders SQS queue.
-- **GitHub Actions role** (`projectx-github-actions`): assumed through GitHub OIDC, only by this repository from the main branch or from pull requests. No long-lived AWS keys exist anywhere.
+- **GitHub Actions role** (`projectx-github-actions`): assumed through GitHub OIDC, only by this repository from the main branch. GitHub Actions uses temporary AWS credentials instead of stored long-lived AWS access keys.
 
 ### GitHub Actions - CI/CD
 **Where:** `.github/workflows/`
 
-The code lives on GitHub, so GitHub Actions needs no extra server and the pipelines are versioned with the code. Both workflows authenticate to AWS with the OIDC role.
+The code lives on GitHub, so GitHub Actions needs no extra server and the pipelines are versioned with the code. AWS deployment steps authenticate through OIDC only on the main branch. Pull request checks run without AWS authentication. Each workflow has its own branch-based concurrency group with cancel-in-progress disabled.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `build-and-push.yml` | push to `main` or `develop`, pull requests to `main`, manual run | Builds the five images in parallel and pushes them to ECR with the `latest` and commit SHA tags (pull requests build without pushing). After a push it forces a new deployment of all five ECS services and waits until they are stable. |
-| `terraform.yml` | changes under `infra/` | `init`, `validate` and `plan` on pull requests; `plan` and `apply` of the saved plan on push to `main`. |
+| `build-and-push.yml` | push to `main`, pull requests to `main`, manual run | Builds the five images in parallel and pushes them to ECR with the `latest` and commit SHA tags (pull requests build without AWS authentication or pushing). After a push it forces a new deployment of all five ECS services and waits until they are stable. |
+| `terraform.yml` | changes under `infra/` | `fmt`, `init -backend=false` and `validate` without AWS access; authenticated `plan` and `apply` of the saved plan only on push to `main`. |
 
 ### Helm, Helmfile, Tilt, Istio — Kubernetes tooling (from the upstream sample)
 **Where:** `src/*/chart/`, `src/app/chart/`, `src/app/helmfile*.yaml`, `src/app/Tiltfile`, `src/ui/chart/templates/istio-*.yml`
@@ -248,8 +248,8 @@ For a 5-service app, one region, and a team of one, **ECS Fargate gives the same
 ```
 projectX/
 ├── .github/workflows/
-│   ├── build-and-push.yml   # Builds 5 images, pushes to ECR (tag = commit SHA), rolls out the ECS services
-│   └── terraform.yml        # validate and plan on PRs, apply on push to main (OIDC role)
+│   ├── build-and-push.yml   # Builds 5 images, pushes to ECR (latest + commit SHA tags), rolls out the ECS services
+│   └── terraform.yml        # offline validation on PRs, plan and apply on main (OIDC role)
 ├── infra/terraform/
 │   ├── versions.tf          # Pins Terraform ≥1.11, AWS provider ~>5.0 and the random provider
 │   ├── backend.tf           # Remote state in S3 with lockfile
@@ -267,7 +267,7 @@ projectX/
 │   ├── deploy-vpc.sh        # Helper: runs terraform plan step-by-step
 │   └── modules/
 │       ├── vpc/             # Network: VPC, 2 public + 2 private subnets, IGW, NAT, route tables
-│       ├── alb/             # Public load balancer, target group, health check, ALB security group
+│       ├── alb/             # Public load balancer, HTTP redirect, target group, health check, ALB security group
 │       ├── ecs/             # Cluster, ui task definition and service, IAM roles, logs, task security group
 │       ├── ecr/             # One image repository per service
 │       ├── rds/             # PostgreSQL for orders, MySQL for catalog
@@ -320,21 +320,70 @@ tilt up          # or: helmfile apply
 ```
 
 ### On AWS with Terraform
-Prerequisites: AWS CLI configured, Terraform 1.11 or newer, an existing GitHub OIDC provider in the AWS account, an S3 bucket for the state (its name is set in `infra/terraform/backend.tf`), the public Route53 zone `projectx.c-loud.am` delegated to the account.
-```bash
+
+Prerequisites:
+
+- AWS CLI configured with sufficient infrastructure permissions.
+- Terraform 1.11 or newer (CI uses 1.12.2).
+- Docker with Buildx support.
+- An existing GitHub OIDC provider in the AWS account.
+- A private, encrypted and versioned S3 state bucket configured in `backend.tf`.
+- A delegated public Route53 hosted zone for `projectx.c-loud.am`.
+- AWS account, repository identity, domain and image settings matching the Terraform configuration.
+
+#### Initial deployment
+
+Initialize Terraform and bootstrap the ECR repositories and GitHub Actions IAM role:
+
+~~~bash
 cd infra/terraform
 terraform init
-terraform apply
+terraform apply -target=module.ecr -target=aws_iam_role_policy.github_actions
+~~~
+
+Build and push all five container images to their configured ECR repositories before creating the ECS services. Use the Docker build contexts, repository names and image tags defined in `.github/workflows/build-and-push.yml`.
+
+Create the remaining infrastructure:
+
+~~~bash
+terraform plan -out=tfplan
+terraform apply tfplan
 terraform output application_url
-```
-`terraform.tfvars` sets `environment_name` and the ui image. Destroy when finished, to stop paying for the NAT Gateway, RDS and ElastiCache:
-```bash
+~~~
+
+Verify the application:
+
+~~~bash
+curl -I http://projectx.c-loud.am
+curl -I https://projectx.c-loud.am
+~~~
+
+Expected responses: HTTP 301 redirect and HTTPS 200 OK.
+
+Targeted Terraform operations are used only for the initial bootstrap. Subsequent infrastructure changes should use a full plan and apply.
+
+This bootstrap procedure is documented from the current configuration but has not been tested in a completely empty AWS environment.
+
+#### Cleanup
+
+Review the destroy plan before removing the environment:
+
+~~~bash
+terraform plan -destroy
 terraform destroy
-```
+~~~
+
+Externally managed resources, including the state bucket, OIDC provider and hosted zone, are not removed by this configuration. Non-empty ECR repositories may require image cleanup before destruction.
 
 ### Through CI/CD
-1. The role `projectx-github-actions` is created by the first manual `terraform apply`; no secrets are needed in the repository.
-2. Push to `main`: `build-and-push.yml` builds the images and rolls out the services, `terraform.yml` applies infrastructure changes made under `infra/`.
+
+1. Pull requests to `main` build application images without pushing and validate Terraform without AWS credentials, according to workflow path filters.
+2. Changes under `src/` pushed to `main` build and push images to ECR, trigger ECS deployments and wait for service stability.
+3. Changes under `infra/` pushed to `main` trigger Terraform validation, plan and apply.
+4. Changes to the corresponding workflow files also trigger their pipelines.
+5. The Docker workflow supports manual execution for all services or a selected service. AWS deployment is restricted to `main`.
+6. Each workflow uses its own concurrency group to prevent overlapping executions on the same Git ref.
+
 
 ---
 
@@ -345,23 +394,28 @@ terraform destroy
 | Tasks, RDS and Redis in **private subnets**, `assign_public_ip = false`, `publicly_accessible = false` | Nothing except the ALB can be reached from the internet. |
 | ALB security group allows ports 80 and 443 from the internet; tasks accept **8080 only from the ALB** and from other tasks | Only the load balancer is public; services talk to each other inside the VPC. |
 | DB and Redis security groups only allow the **VPC CIDR** | Data stores accept connections only from inside the network. |
-| Separate execution role, task role and orders task role | Each component gets only the permissions it needs. |
-| GitHub Actions uses an **OIDC role**, no stored AWS keys | No long-lived credentials can leak; the role trusts only this repository. |
+| Separate execution role, task role and orders task role | Execution and application permissions are separated, although some services still share a task role. |
+| GitHub Actions uses an **OIDC role**, no stored AWS keys | Temporary AWS credentials are issued through OIDC, restricted to this repository's main branch. |
 | Database passwords generated by Terraform, state in a private, versioned, encrypted S3 bucket | No passwords in git. |
-| Local state files, plans and `.env` git-ignored | Secrets never land in git history. |
-| Images tagged with the commit SHA | Every running version is traceable and can be rolled back. |
+| Local state files, plans and `.env` git-ignored | Reduces the risk of accidentally committing sensitive files. |
+| Images tagged with the commit SHA | Commit SHA tags identify built images. ECS currently deploys the latest tag; immutable deployments and automated rollback are future improvements. |
 
 ---
 
 ## 8. Known limitations and next steps
 
-- **HTTP is not redirected**: the listener on port 80 still serves the store; add a redirect to HTTPS.
 - **The GitHub role is broad** (for example `ec2:*`, `rds:*`); it is limited by resource only for IAM, ECR and the state bucket. It can be narrowed to the exact actions Terraform needs.
 - **ui, catalog and checkout share one task role** that can access the cart table; separate roles per service would be stricter.
 - **Nothing consumes the SQS queue**: order events accumulate there.
 - **One NAT Gateway** and small single-instance databases: not highly available.
 - **No autoscaling**: services run with a fixed number of tasks.
-- **The state bucket and the OIDC provider** are created outside of this Terraform configuration.
+- **External prerequisites**: the state bucket, GitHub OIDC provider and delegated Route53 hosted zone are created outside this Terraform configuration.
+- **Database resilience**: RDS automated backups, RDS storage encryption and Redis encryption are not currently enabled.
+- **Deployment resilience**: ECS deployment circuit breakers and automated rollback are not enabled.
+- **Image security**: ECR repository-level scan-on-push is not enabled.
+- **Secrets management**: database credentials are passed through ECS environment variables instead of AWS Secrets Manager.
+- **CI/CD concurrency**: each workflow is serialized independently; Docker and Terraform workflows can still run simultaneously.
+- **Initial deployment**: a complete deployment into an empty AWS environment has not been independently tested.
 
 ---
 
