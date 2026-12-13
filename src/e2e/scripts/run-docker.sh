@@ -20,7 +20,6 @@ EOF
 
 cleanup() {
   trap - SIGINT SIGTERM ERR EXIT
-  # script cleanup here
 }
 
 setup_colors() {
@@ -37,13 +36,12 @@ msg() {
 
 die() {
   local msg=$1
-  local code=${2-1} # default exit status 1
+  local code=${2-1}
   msg "$msg"
   exit "$code"
 }
 
 parse_params() {
-  # default values of variables set from params
   network='bridge'
   search_enabled='false'
 
@@ -65,7 +63,6 @@ parse_params() {
 
   args=("$@")
 
-  # check required params and arguments
   [[ ${#args[@]} -eq 0 ]] && die "Error: Must specify endpoint argument"
 
   return 0

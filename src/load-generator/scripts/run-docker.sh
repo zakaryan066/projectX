@@ -28,7 +28,6 @@ EOF
 cleanup() {
   trap - SIGINT SIGTERM ERR EXIT
 
-  # script cleanup here
 }
 
 setup_colors() {
@@ -45,13 +44,12 @@ msg() {
 
 die() {
   local msg=$1
-  local code=${2-1} # default exit status 1
+  local code=${2-1}
   msg "$msg"
   exit "$code"
 }
 
 parse_params() {
-  # default values of variables set from params
   quiet=false
   container=false
   target='http://localhost:8888'
@@ -94,7 +92,6 @@ parse_params() {
 
   args=("$@")
 
-  # check required params and arguments
 
   return 0
 }

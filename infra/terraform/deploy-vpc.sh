@@ -1,5 +1,4 @@
 #!/bin/bash
-# Deployment Script - VPC Only (Step 1)
 
 set -e
 
@@ -13,7 +12,6 @@ echo "============================================="
 
 cd "$(dirname "$0")"
 
-# Run terraform plan first (dry-run)
 echo ""
 echo "📋 Step 1: Running terraform plan..."
 terraform plan -input=false -out=tfplan || {
@@ -21,11 +19,6 @@ terraform plan -input=false -out=tfplan || {
     exit 1
 }
 
-# Uncomment after you've set up S3 backend and AWS OIDC role
-# Run terraform apply
-# echo ""
-# echo "🚀 Step 2: Applying changes..."
-# terraform apply -auto-approve -input=false tfplan
 
 echo ""
 echo "✅ VPC deployment complete!"

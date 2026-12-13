@@ -1,8 +1,5 @@
-# Build Stage
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023 AS build-env
 
-# We tell DNF not to install Recommends and Suggests packages, keeping our
-# installed set of packages as minimal as possible.
 RUN dnf --setopt=install_weak_deps=False install -q -y \
     maven \
     java-21-amazon-corretto-headless \
@@ -26,17 +23,8 @@ COPY ./src ./src
 RUN ./mvnw -DskipTests package -q && \
     mv /target/ui-0.0.1-SNAPSHOT.jar /app.jar
 
-# Package Stage
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023
 
-# Apply all available security updates before installing packages. Amazon Linux
-# 2023 locks DNF to the release snapshot the base image was built from, so
-# --releasever=latest is required to pick up newer patched packages.
-# https://docs.aws.amazon.com/linux/al2023/ug/deterministic-upgrades-usage.html
-#
-# We tell DNF not to install Recommends and Suggests packages, which are
-# weak dependencies in DNF terminology, thus keeping our installed set of
-# packages as minimal as possible.
 RUN dnf --releasever=latest upgrade -q -y \
     && \
     dnf --setopt=install_weak_deps=False install -q -y \
@@ -45,8 +33,6 @@ RUN dnf --releasever=latest upgrade -q -y \
     && \
     dnf clean all
 
-# use curl-full to use "telnet://" scheme
-# https://docs.aws.amazon.com/linux/al2023/ug/curl-minimal.html
 RUN dnf -q -y swap libcurl-minimal libcurl-full \
     && dnf -q -y swap curl-minimal curl-full
 
