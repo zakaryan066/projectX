@@ -1,6 +1,6 @@
 # Retail Store on AWS — Capstone Project
 
-Live store: http://projectx-app-alb-43715683.eu-central-1.elb.amazonaws.com
+Live store: https://projectx.c-loud.am (the load balancer address http://projectx-app-alb-43715683.eu-central-1.elb.amazonaws.com also works over HTTP)
 
 A microservices online shop (based on the open-source **AWS Containers Retail Sample**) deployed to **Amazon ECS on Fargate** in **eu-central-1 (Frankfurt)**, with all infrastructure written as **Terraform** code and built/deployed by **GitHub Actions**.
 
@@ -41,7 +41,7 @@ It is a small e-commerce store. A user browses products, adds them to a cart, an
 
 ```
 Internet
-   |  HTTP :80
+   |  HTTPS :443 (HTTP :80)
    v
 Application Load Balancer          public subnets (eu-central-1a / 1b)
    |  :8080 (only from the task security group)
@@ -262,6 +262,7 @@ projectX/
 │   ├── sqs.tf               # SQS queue for order events and the orders task role
 │   ├── github_oidc.tf       # IAM role for GitHub Actions (OIDC)
 │   ├── db_password.tf       # Generated database password
+│   ├── https.tf             # ACM certificate, HTTPS listener and Route53 record for projectx.c-loud.am
 │   ├── .terraform.lock.hcl  # Locks exact provider versions → same result on every machine
 │   ├── deploy-vpc.sh        # Helper: runs terraform plan step-by-step
 │   └── modules/
@@ -319,7 +320,7 @@ tilt up          # or: helmfile apply
 ```
 
 ### On AWS with Terraform
-Prerequisites: AWS CLI configured, Terraform 1.11 or newer, an existing GitHub OIDC provider in the AWS account, an S3 bucket for the state (its name is set in `infra/terraform/backend.tf`).
+Prerequisites: AWS CLI configured, Terraform 1.11 or newer, an existing GitHub OIDC provider in the AWS account, an S3 bucket for the state (its name is set in `infra/terraform/backend.tf`), the public Route53 zone `projectx.c-loud.am` delegated to the account.
 ```bash
 cd infra/terraform
 terraform init
@@ -342,7 +343,7 @@ terraform destroy
 | Decision | Why |
 |---|---|
 | Tasks, RDS and Redis in **private subnets**, `assign_public_ip = false`, `publicly_accessible = false` | Nothing except the ALB can be reached from the internet. |
-| ALB security group allows port 80 from the internet; tasks accept **8080 only from the ALB** and from other tasks | Only the load balancer is public; services talk to each other inside the VPC. |
+| ALB security group allows ports 80 and 443 from the internet; tasks accept **8080 only from the ALB** and from other tasks | Only the load balancer is public; services talk to each other inside the VPC. |
 | DB and Redis security groups only allow the **VPC CIDR** | Data stores accept connections only from inside the network. |
 | Separate execution role, task role and orders task role | Each component gets only the permissions it needs. |
 | GitHub Actions uses an **OIDC role**, no stored AWS keys | No long-lived credentials can leak; the role trusts only this repository. |
@@ -354,7 +355,7 @@ terraform destroy
 
 ## 8. Known limitations and next steps
 
-- **HTTP only**: add an ACM certificate, a Route53 record and an HTTPS listener.
+- **HTTP is not redirected**: the listener on port 80 still serves the store; add a redirect to HTTPS.
 - **The GitHub role is broad** (for example `ec2:*`, `rds:*`); it is limited by resource only for IAM, ECR and the state bucket. It can be narrowed to the exact actions Terraform needs.
 - **ui, catalog and checkout share one task role** that can access the cart table; separate roles per service would be stricter.
 - **Nothing consumes the SQS queue**: order events accumulate there.

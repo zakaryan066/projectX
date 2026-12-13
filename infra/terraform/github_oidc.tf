@@ -41,7 +41,7 @@ resource "aws_iam_role_policy" "github_actions" {
         Effect = "Allow"
         Action = [
           "ec2:*", "elasticloadbalancing:*", "rds:*", "elasticache:*",
-          "dynamodb:*", "ecs:*", "logs:*", "servicediscovery:*", "route53:*", "sqs:*"
+          "dynamodb:*", "ecs:*", "logs:*", "servicediscovery:*", "route53:*", "sqs:*", "acm:*"
         ]
         Resource = "*"
       },
