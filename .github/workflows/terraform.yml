@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: ['infra/**', '.github/workflows/terraform.yml']
 
+concurrency:
+  group: projectx-terraform-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
