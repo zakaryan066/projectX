@@ -29,7 +29,7 @@ It is a small e-commerce store. A user browses products, adds them to a cart, an
 | **catalog** | Go · Gin | Product list, tags, search | MariaDB (Compose) / MySQL (Helm) / PostgreSQL RDS (Terraform) |
 | **cart** | Java 21 · Spring Boot | Shopping carts | Amazon DynamoDB |
 | **checkout** | TypeScript · NestJS | Checkout session, shipping options | Redis |
-| **orders** | Java 21 · Spring Boot | Creates orders, publishes order events | PostgreSQL + RabbitMQ |
+| **orders** | Java 21 · Spring Boot | Creates orders, publishes order events | PostgreSQL + SQS |
 
 **Why microservices?** Each service can be built, scaled and deployed on its own. If the catalog gets heavy traffic, only the catalog needs more replicas. It also shows a realistic "polyglot" system (Java, Go, Node.js) — the type of system containers and orchestrators were invented for.
 
@@ -38,26 +38,20 @@ It is a small e-commerce store. A user browses products, adds them to a cart, an
 ## 2. Architecture overview
 
 ```
-                        Internet
-                           │  HTTP :80
-                ┌──────────▼───────────┐
-                │ Application Load     │   public subnets (eu-central-1a / 1b)
-                │ Balancer (ALB)       │
-                └──────────┬───────────┘
-                           │  :8080 (only from ALB security group)
-   ┌───────────────────────▼────────────────────────────┐
-   │ ECS Cluster (Fargate)            private subnets   │
-   │   ui-service  ×2 tasks                             │
-   └───────┬──────────────┬───────────────┬─────────────┘
-           │              │               │
-     ┌─────▼─────┐  ┌─────▼──────┐  ┌─────▼──────┐
-     │ RDS        │  │ ElastiCache│  │ DynamoDB   │
-     │ PostgreSQL │  │ Redis      │  │ cart table │
-     │ catalog +  │  │            │  │            │
-     │ orders     │  │            │  │            │
-     └────────────┘  └────────────┘  └────────────┘
-           ▲ private subnets; outbound internet via NAT Gateway
+Internet
+   |  HTTP :80
+   v
+Application Load Balancer          public subnets (eu-central-1a / 1b)
+   |  :8080 (only from the task security group)
+   v
+ECS cluster (Fargate)              private subnets, outbound via NAT Gateway
+   ui x2  --- Cloud Map DNS (projectx.local) --->  catalog x2 -> RDS MySQL
+                                                    cart x2    -> DynamoDB
+                                                    checkout x2 -> ElastiCache Redis, calls orders
+                                                    orders x2  -> RDS PostgreSQL, SQS queue
 ```
+
+All five services run as separate ECS services. The ui service is the only one behind the load balancer; the others are reachable only inside the VPC through Cloud Map names (catalog.projectx.local, cart.projectx.local, orders.projectx.local, checkout.projectx.local).
 
 Container images are stored in **Amazon ECR**, logs go to **CloudWatch Logs**.
 
@@ -120,40 +114,43 @@ The containers run in **private** subnets with no public IP. The ALB is the only
 - **Private subnets** — ECS tasks, RDS and Redis. Nothing here is reachable from the internet.
 - **NAT Gateway** — private tasks still need *outbound* internet (to pull images from ECR, send logs to CloudWatch). NAT allows outbound traffic without allowing inbound.
 
-### Managed databases: RDS, ElastiCache, DynamoDB
-**Where:** `infra/terraform/modules/rds/`, `modules/redis/`, `modules/dynamodb/`
+### Managed data services: RDS, ElastiCache, DynamoDB, SQS
+**Where:** `infra/terraform/modules/rds/`, `modules/redis/`, `modules/dynamodb/`, `sqs.tf`
 
-Locally the databases run as containers, but in the cloud we use **managed services**, because running a database in a container on Fargate means losing data when the task stops, and handling backups/patching ourselves.
+Locally the data stores run as containers, but in the cloud we use **managed services**, because a database inside a Fargate task loses its data when the task stops and we would have to handle backups and patching ourselves.
 
 | Service | AWS service | Why |
 |---|---|---|
-| catalog, orders | **RDS PostgreSQL** (`db.t3.micro`) | Relational data with relations (orders → items). AWS handles backups, patching, failover. Smallest instance to keep costs low. |
-| checkout | **ElastiCache Redis** | Checkout sessions are short-lived and read often — an in-memory store is the fastest fit. |
-| cart | **DynamoDB** (on-demand) | A cart is a simple key → value lookup by `cart_id`. DynamoDB is serverless, scales automatically, `PAY_PER_REQUEST` costs nothing when idle. **TTL** (`expires_at`) deletes abandoned carts automatically; **point-in-time recovery** protects against accidental deletion. |
+| catalog | **RDS MySQL** (`db.t3.micro`) | The catalog service supports only MySQL or in-memory storage. |
+| orders | **RDS PostgreSQL** (`db.t3.micro`) | The orders service stores orders in PostgreSQL. |
+| checkout | **ElastiCache Redis** | Checkout sessions are short-lived and read often. |
+| cart | **DynamoDB** (on-demand) | Table schema matches the cart code: partition key `id` and a global index `idx_global_customerId` on `customerId`. Point-in-time recovery is enabled. |
+| orders events | **SQS** queue `projectx-orders-events` | The orders service publishes order events to SQS; the queue is encrypted with SQS-managed keys. |
+
+Database passwords are generated by Terraform (`random_password`) and exist only in the encrypted remote state and in the task environment.
 
 ### CloudWatch Logs
 **Where:** `aws_cloudwatch_log_group` in `modules/ecs/main.tf`
 
 Fargate has no server to SSH into, so container stdout/stderr is shipped to CloudWatch using the `awslogs` driver. Retention is set to **7 days** to keep storage costs low.
 
-### IAM roles — least privilege
-**Where:** `modules/ecs/main.tf`
+### IAM roles
+**Where:** `modules/ecs/main.tf`, `sqs.tf`, `github_oidc.tf`
 
-Two separate roles, each with only what it needs:
-- **Task execution role** — used by ECS itself to pull the image from ECR and write logs (AWS-managed `AmazonECSTaskExecutionRolePolicy`).
-- **Task role** — used by the application code. It can only do `Get/Put/Update/Delete/Query/Scan` on **the one cart DynamoDB table**, nothing else.
+- **Task execution role**: used by ECS to pull images from ECR and write logs (AWS-managed `AmazonECSTaskExecutionRolePolicy`).
+- **Task role** (ui, catalog, cart, checkout): application permissions limited to the cart DynamoDB table.
+- **Orders task role**: only `SendMessage`, `GetQueueUrl` and `GetQueueAttributes` on the orders SQS queue.
+- **GitHub Actions role** (`projectx-github-actions`): assumed through GitHub OIDC, only by this repository from the main branch or from pull requests. No long-lived AWS keys exist anywhere.
 
-### GitHub Actions — CI/CD
+### GitHub Actions - CI/CD
 **Where:** `.github/workflows/`
 
-The code already lives on GitHub, so GitHub Actions needs no extra server (unlike Jenkins), is free for public repos, and the pipeline is versioned in the same repo as the code.
+The code lives on GitHub, so GitHub Actions needs no extra server and the pipelines are versioned with the code. Both workflows authenticate to AWS with the OIDC role.
 
-| Workflow | Trigger | What it does | Why |
-|---|---|---|---|
-| `build-and-push.yml` | push to `main`/`develop` touching `src/**`, PRs to `main` | Builds the UI image, tags it with `latest` **and the commit SHA**, pushes to ECR | The SHA tag makes every deployment traceable to an exact commit and makes rollback easy. |
-| `deploy-e2e.yml` | push to `main` touching `infra/**`, or manual run | `terraform init` → `validate` → `plan` with the new image, then checks the ECS service status | Every infrastructure change is validated and planned automatically before anyone applies it. |
-
-The `paths:` filters mean app changes don't trigger infra pipelines and vice versa, which saves CI minutes.
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `build-and-push.yml` | push to `main` or `develop`, pull requests to `main`, manual run | Builds the five images in parallel and pushes them to ECR with the `latest` and commit SHA tags (pull requests build without pushing). After a push it forces a new deployment of all five ECS services and waits until they are stable. |
+| `terraform.yml` | changes under `infra/` | `init`, `validate` and `plan` on pull requests; `plan` and `apply` of the saved plan on push to `main`. |
 
 ### Helm, Helmfile, Tilt, Istio — Kubernetes tooling (from the upstream sample)
 **Where:** `src/*/chart/`, `src/app/chart/`, `src/app/helmfile*.yaml`, `src/app/Tiltfile`, `src/ui/chart/templates/istio-*.yml`
@@ -249,25 +246,30 @@ For a 5-service app, one region, and a team of one, **ECS Fargate gives the same
 ```
 projectX/
 ├── .github/workflows/
-│   ├── build-and-push.yml   # CI: build UI image → push to ECR (tag = commit SHA)
-│   └── deploy-e2e.yml       # CD: terraform validate/plan + check ECS service
+│   ├── build-and-push.yml   # Builds 5 images, pushes to ECR (tag = commit SHA), rolls out the ECS services
+│   └── terraform.yml        # validate and plan on PRs, apply on push to main (OIDC role)
 ├── infra/terraform/
-│   ├── versions.tf          # Pins Terraform ≥1.0 and AWS provider ~>5.0 so upgrades don't break the code
-│   ├── backend.tf           # Where Terraform state is stored (local for now; S3 planned)
+│   ├── versions.tf          # Pins Terraform ≥1.11, AWS provider ~>5.0 and the random provider
+│   ├── backend.tf           # Remote state in S3 with lockfile
 │   ├── variables.tf         # All tunable inputs (region, CIDRs, replica count, image…) with safe defaults
 │   ├── main.tf              # Wires the modules together and passes outputs between them
-│   ├── output.tf            # Values printed after apply (URLs)
+│   ├── output.tf            # Values printed after apply (store URL)
+│   ├── terraform.tfvars     # environment_name and the ui image
+│   ├── services_extra.tf    # ECS task definitions and services for catalog, cart, checkout, orders
+│   ├── service_discovery.tf # Cloud Map namespace projectx.local and task-to-task security group rule
+│   ├── sqs.tf               # SQS queue for order events and the orders task role
+│   ├── github_oidc.tf       # IAM role for GitHub Actions (OIDC)
+│   ├── db_password.tf       # Generated database password
 │   ├── .terraform.lock.hcl  # Locks exact provider versions → same result on every machine
 │   ├── deploy-vpc.sh        # Helper: runs terraform plan step-by-step
 │   └── modules/
 │       ├── vpc/             # Network: VPC, 2 public + 2 private subnets, IGW, NAT, route tables
 │       ├── alb/             # Public load balancer, target group, health check, ALB security group
-│       ├── ecs/             # Cluster, task definition, service, IAM roles, logs, task security group
-│       │   └── services/    # Draft of a reusable per-service module (with CloudWatch agent sidecar)
+│       ├── ecs/             # Cluster, ui task definition and service, IAM roles, logs, task security group
 │       ├── ecr/             # One image repository per service
-│       ├── rds/             # PostgreSQL instances for catalog and orders
+│       ├── rds/             # PostgreSQL for orders, MySQL for catalog
 │       ├── redis/           # ElastiCache Redis for checkout
-│       └── dynamodb/        # Cart table with TTL and point-in-time recovery
+│       └── dynamodb/        # Cart table (key id, index on customerId) with point-in-time recovery
 ├── src/
 │   ├── ui/ catalog/ cart/ checkout/ orders/
 │   │   ├── Dockerfile           # How to build the image (multi-stage, non-root)
@@ -315,23 +317,21 @@ tilt up          # or: helmfile apply
 ```
 
 ### On AWS with Terraform
-Prerequisites: AWS CLI configured, Terraform ≥ 1.6.
+Prerequisites: AWS CLI configured, Terraform 1.11 or newer, an existing GitHub OIDC provider in the AWS account, an S3 bucket for the state (its name is set in `infra/terraform/backend.tf`).
 ```bash
 cd infra/terraform
 terraform init
-terraform plan  -var="db_password=<strong-password>"
-terraform apply -var="db_password=<strong-password>"
-terraform output alb_dns_name     # open http://<alb-dns-name>
+terraform apply
+terraform output application_url
 ```
-Destroy when finished, to stop paying for NAT Gateway, RDS and ElastiCache:
+`terraform.tfvars` sets `environment_name` and the ui image. Destroy when finished, to stop paying for the NAT Gateway, RDS and ElastiCache:
 ```bash
-terraform destroy -var="db_password=<strong-password>"
+terraform destroy
 ```
 
 ### Through CI/CD
-1. Add `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to the repository secrets.
-2. Push a change under `src/` → image is built and pushed to ECR.
-3. Push a change under `infra/` (or run **Deploy to ECS E2E** manually) → Terraform validates and plans with the new image.
+1. The role `projectx-github-actions` is created by the first manual `terraform apply`; no secrets are needed in the repository.
+2. Push to `main`: `build-and-push.yml` builds the images and rolls out the services, `terraform.yml` applies infrastructure changes made under `infra/`.
 
 ---
 
@@ -340,29 +340,25 @@ terraform destroy -var="db_password=<strong-password>"
 | Decision | Why |
 |---|---|
 | Tasks, RDS and Redis in **private subnets**, `assign_public_ip = false`, `publicly_accessible = false` | Nothing except the ALB can be reached from the internet. |
-| ECS security group only accepts **port 8080 from the ALB security group** | Even inside the VPC, only the load balancer can talk to the app. |
-| DB / Redis security groups only allow the **VPC CIDR** | Databases accept connections only from inside the network. |
-| Separate **execution role** and **task role**, task role limited to one DynamoDB table | Least privilege — a compromised app can't touch other AWS resources. |
-| Non-root containers, minimal packages, patched base image | Reduces the impact of a container compromise. |
-| `db_password` marked `sensitive = true` | Terraform hides it in plan/apply output. |
-| State and `.env` git-ignored | Secrets never land in git history. |
-| Images tagged with commit SHA | Every running version is traceable and can be rolled back. |
+| ALB security group allows port 80 from the internet; tasks accept **8080 only from the ALB** and from other tasks | Only the load balancer is public; services talk to each other inside the VPC. |
+| DB and Redis security groups only allow the **VPC CIDR** | Data stores accept connections only from inside the network. |
+| Separate execution role, task role and orders task role | Each component gets only the permissions it needs. |
+| GitHub Actions uses an **OIDC role**, no stored AWS keys | No long-lived credentials can leak; the role trusts only this repository. |
+| Database passwords generated by Terraform, state in a private, versioned, encrypted S3 bucket | No passwords in git. |
+| Local state files, plans and `.env` git-ignored | Secrets never land in git history. |
+| Images tagged with the commit SHA | Every running version is traceable and can be rolled back. |
 
 ---
 
 ## 8. Known limitations and next steps
 
-To be transparent about the current state:
-
-- **Only the UI service is deployed to ECS** right now. The other four images and their managed databases are defined but not yet wired as ECS services; the UI uses its built-in in-memory/mock mode. Next step: turn `modules/ecs/services` into a reusable module and create one ECS service per microservice, connected via **ECS Service Connect / Cloud Map**.
-- **Catalog uses PostgreSQL in Terraform** while the sample code expects **MySQL** by default — either switch the RDS engine to `mysql` or configure catalog for Postgres.
-- **Terraform state is local** (`backend.tf`). Next step: S3 bucket + DynamoDB lock table, so CI and teammates share one state.
-- **CI uses access keys stored as secrets.** Next step: GitHub **OIDC** role (`AWS_ROLE_ARN` is already in `.env.example`) so no long-lived keys exist.
-- **The deploy workflow runs `plan` only, not `apply`** — deliberate for now so nothing changes in AWS without review; add a manual-approval `apply` job.
-- **Only the UI image is built in CI** — extend the workflow with a matrix over all five services.
-- **The default `db_password`** in `variables.tf` must always be overridden; better: generate it and store it in **AWS Secrets Manager**, and inject it into tasks via `secrets`.
-- **HTTP only** — add an ACM certificate and an HTTPS listener (`al_domain_name` variable is prepared for this).
-- **Autoscaling** — add `aws_appautoscaling_policy` (the ECS equivalent of the Helm `hpa.yaml`).
+- **HTTP only**: add an ACM certificate, a Route53 record and an HTTPS listener.
+- **The GitHub role is broad** (for example `ec2:*`, `rds:*`); it is limited by resource only for IAM, ECR and the state bucket. It can be narrowed to the exact actions Terraform needs.
+- **ui, catalog and checkout share one task role** that can access the cart table; separate roles per service would be stricter.
+- **Nothing consumes the SQS queue**: order events accumulate there.
+- **One NAT Gateway** and small single-instance databases: not highly available.
+- **No autoscaling**: services run with a fixed number of tasks.
+- **The state bucket and the OIDC provider** are created outside of this Terraform configuration.
 
 ---
 
