@@ -1,5 +1,7 @@
 # Retail Store on AWS — Capstone Project
 
+Live store: http://projectx-app-alb-43715683.eu-central-1.elb.amazonaws.com
+
 A microservices online shop (based on the open-source **AWS Containers Retail Sample**) deployed to **Amazon ECS on Fargate** in **eu-central-1 (Frankfurt)**, with all infrastructure written as **Terraform** code and built/deployed by **GitHub Actions**.
 
 This README explains not only *what* is in the repository, but **why each tool was chosen** and **why each file exists**.
@@ -282,7 +284,7 @@ projectX/
 │   ├── app/                 # Glue for running everything together (compose, helmfile, Tilt, umbrella chart, OTel)
 │   ├── e2e/                 # Cypress end-to-end tests
 │   └── load-generator/      # Artillery load tests
-├── screenshots/             # Evidence of the running deployment
+├── screenshots/             # Reserved for screenshots; the running store is linked at the top of this file
 ├── .env.example             # Template of required env vars (real .env is git-ignored)
 └── .gitignore               # Keeps state files, .env, build output and IDE files out of git
 ```
